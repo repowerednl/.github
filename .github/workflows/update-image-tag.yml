@@ -246,10 +246,21 @@ jobs:
 
             const CODE_SHA = await codeCommit(BASE_SHA);
 
+            // A merge commit (e.g. GitHub's "Create a merge commit" strategy) never
+            // gets its own check-runs — the PR's checks (like "CI Gate") report against
+            // the PR's head commit, its second parent. Querying check-runs on the merge
+            // SHA itself finds nothing and polls the full timeout every time. Look the
+            // checks up on the PR head when CODE_SHA is a merge commit.
+            const checkLookupRef = async (sha) => {
+              const { data } = await github.rest.repos.getCommit({ owner, repo, ref: sha });
+              return data.parents.length === 2 ? data.parents[1].sha : sha;
+            };
+            const CHECK_REF = await checkLookupRef(CODE_SHA);
+
             for (const name of checkNames) {
-              const parentGreen = await waitForGreen(CODE_SHA, name);
+              const parentGreen = await waitForGreen(CHECK_REF, name);
               if (!parentGreen) {
-                core.info(`Not marking '${name}': ${CODE_SHA.slice(0, 7)}'s `
+                core.info(`Not marking '${name}': ${CHECK_REF.slice(0, 7)}'s `
                   + `'${name}' was not confirmed green — leaving it unresolved on ${COMMIT_SHA}.`);
                 continue;
               }
@@ -262,7 +273,7 @@ jobs:
                 output: {
                   title: 'Automated image-tag commit',
                   summary: `This commit only bumps a deployment image tag (no code change), `
-                    + `and '${name}' was green on ${CODE_SHA.slice(0, 7)}, the last commit that `
+                    + `and '${name}' was green on ${CHECK_REF.slice(0, 7)}, the last commit that `
                     + `changed code, so it's marked `
                     + `passed directly instead of re-run.`,
                 },
